@@ -5,6 +5,10 @@ dist/
 __pycache__/
 *.pyc
 
+# IDE 与虚拟环境
+.idea/
+.venv/
+
 # 测试生成的截图与音频
 test/shots/
 demo-*.mp3
