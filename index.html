@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ENLearn · 英语学习</title>
+<link rel="stylesheet" href="css/style.css">
+<script>try { document.documentElement.dataset.theme = localStorage.getItem('enlearn-theme') || 'dark'; } catch (e) {}</script>
+</head>
+<body>
+<header id="topbar">
+  <div class="brand" id="brand-home"><span class="brand-icon">📖</span> ENLearn</div>
+  <nav id="main-nav">
+    <button class="nav-btn active" data-nav="library">我的电子书</button>
+    <div class="nav-drop" id="nav-online">
+      <button class="nav-btn" data-nav="online" id="btn-nav-online" aria-haspopup="true" title="在线期刊书库">在线书库 ▾</button>
+      <div class="nav-submenu hidden" id="online-submenu">
+        <button class="nav-sub-item" data-source="new_yorker">📰 纽约客 <span class="sub">The New Yorker</span></button>
+      </div>
+    </div>
+    <button class="nav-btn" data-nav="words">背单词</button>
+    <button class="nav-btn" data-nav="dict">离线词典</button>
+  </nav>
+  <div id="dict-badge" class="dict-badge" title="词典状态">词典加载中…</div>
+  <button id="btn-theme" class="theme-btn" title="切换主题：深色 / 浅色 / 护眼">🌙</button>
+</header>
+
+<main id="main">
+  <!-- 书架 -->
+  <section id="view-library" class="view">
+    <div class="view-head">
+      <div>
+        <h1>我的书架</h1>
+        <p class="sub">导入英语电子书，打字逐词精读，或隐藏单词背诵全文。</p>
+      </div>
+      <div class="library-search"><input id="book-search" type="text" placeholder="搜索书名 / 作者…" autocomplete="off"></div>
+      <button id="btn-manage-books" class="btn ghost" title="进入管理模式：勾选多本书批量删除">管理</button>
+      <button id="btn-import-book" class="btn primary">＋ 导入电子书</button>
+      <input type="file" id="file-book" accept=".txt,.epub" multiple hidden>
+    </div>
+    <div id="manage-bar" class="manage-bar hidden">
+      <span id="manage-count" class="manage-count">已选 0 本</span>
+      <button id="btn-manage-all" class="btn ghost">全选</button>
+      <button id="btn-manage-delete" class="btn danger" disabled>删除所选</button>
+      <span class="sub manage-tip">点击书卡勾选 / 取消 · 退出管理恢复正常打开</span>
+    </div>
+    <div id="continue-card" class="continue-card hidden">
+      <div class="cc-info">
+        <div class="cc-label">继续学习</div>
+        <div id="cc-title" class="cc-title"></div>
+        <div id="cc-sub" class="sub cc-sub"></div>
+      </div>
+      <button id="cc-go" class="btn primary">继续 →</button>
+    </div>
+    <div id="drop-hint" class="drop-hint">支持 .txt / .epub 格式，也可以直接把文件拖进窗口</div>
+    <div id="book-grid" class="book-grid"></div>
+    <div id="library-empty" class="empty hidden">
+      <div class="empty-icon">📚</div>
+      <p>书架还是空的</p>
+      <p class="sub">点击右上角「导入电子书」，选择 .txt 或 .epub 文件开始学习</p>
+    </div>
+  </section>
+
+  <!-- 在线书库 -->
+  <section id="view-online" class="view hidden">
+    <div class="view-head">
+      <div>
+        <h1 id="online-title">在线书库 · 纽约客</h1>
+        <p class="sub" id="online-sub">每周更新 · 来自 GitHub 开源书库。点击「导入书架」下载到本地，即可离线学习。</p>
+      </div>
+      <span id="online-status" class="dict-badge">目录加载中…</span>
+      <button id="btn-online-refresh" class="btn ghost" title="重新获取期刊目录">↻ 刷新列表</button>
+    </div>
+    <div id="online-error" class="empty hidden">
+      <div class="empty-icon">📡</div>
+      <p>无法获取期刊目录</p>
+      <p class="sub" id="online-error-text"></p>
+      <button id="btn-online-retry" class="btn primary">重试</button>
+    </div>
+    <div id="online-grid" class="book-grid"></div>
+  </section>
+
+  <!-- 章节列表 -->
+  <section id="view-chapters" class="view hidden">
+    <div class="view-head">
+      <button id="btn-back-library" class="btn ghost">← 书架</button>
+      <div class="head-title">
+        <h1 id="chapters-title"></h1>
+        <p class="sub" id="chapters-meta"></p>
+      </div>
+      <button id="btn-delete-book" class="btn danger-ghost">删除此书</button>
+    </div>
+    <div id="chapter-list" class="chapter-list"></div>
+  </section>
+
+  <!-- 学习 / 背诵 -->
+  <section id="view-reader" class="view hidden">
+    <div id="reader-top">
+      <button id="btn-back-chapters" class="btn ghost">← 章节</button>
+      <div id="reader-title" class="reader-title"></div>
+      <div class="mode-switch" id="mode-switch">
+        <button id="mode-learn" class="active" title="显示全文，逐词打字学习">✏️ 学习</button>
+        <button id="mode-recite" title="隐藏单词，凭记忆打字背诵">🧠 背诵</button>
+        <button id="mode-dictate" title="隐藏单词，听发音输入单词">🎧 听写</button>
+      </div>
+      <div class="reader-tools">
+        <button id="btn-play" class="btn ghost" title="朗读整篇（高清神经网络语音，整段连贯朗读，从当前段落开始）">▶ 播放</button>
+        <button id="btn-speed" class="btn ghost" title="播放速度：点击在 0.5 / 0.75 / 1.0 / 1.25 / 1.5 之间循环">1.0×</button>
+        <button id="btn-bilingual" class="btn ghost" title="在每段下方显示/隐藏中文翻译（首次需联网，之后离线可用）">🌐 双语</button>
+        <button id="btn-hint" class="btn ghost hidden" title="显示当前单词（记为一次提示）">💡 提示</button>
+        <button id="btn-replay" class="btn ghost hidden" title="重新播放当前单词发音">🔊 重听</button>
+        <div class="pop-wrap">
+          <button id="btn-display" class="btn ghost" title="显示设置" aria-haspopup="true">⚙ 显示</button>
+          <div id="display-pop" class="display-pop hidden">
+            <div class="pop-row"><span>字号</span>
+              <div class="pop-font">
+                <button id="btn-font-dec" class="btn ghost icon" title="缩小字号">A−</button>
+                <span id="font-val">22</span>
+                <button id="btn-font-inc" class="btn ghost icon" title="放大字号">A＋</button>
+              </div>
+            </div>
+            <div class="pop-row"><label class="opt"><input type="checkbox" id="opt-case" checked> 忽略大小写</label></div>
+            <div class="pop-row"><span>朗读语速</span>
+              <select id="opt-rate" class="pop-select">
+                <option value="0.5">0.5× 慢速</option>
+                <option value="0.75">0.75× 稍慢</option>
+                <option value="1" selected>1.0× 正常</option>
+                <option value="1.25">1.25× 稍快</option>
+                <option value="1.5">1.5× 快速</option>
+              </select>
+            </div>
+            <div class="pop-row"><span>朗读音色</span>
+              <select id="opt-voice" class="pop-select" title="高清神经网络音色（需联网）；断网时自动退回系统语音">
+                <option value="en-US-AriaNeural" selected>美音 · Aria 女声（推荐）</option>
+                <option value="en-US-JennyNeural">美音 · Jenny 女声</option>
+                <option value="en-US-GuyNeural">美音 · Guy 男声</option>
+                <option value="en-GB-SoniaNeural">英音 · Sonia 女声</option>
+                <option value="en-GB-RyanNeural">英音 · Ryan 男声</option>
+              </select>
+            </div>
+            <div class="pop-row sub">高清朗读需联网 · 离线自动用系统语音</div>
+            <div class="pop-row sub">单词间需手动按空格 · Esc 返回章节</div>
+          </div>
+        </div>
+        <button id="btn-restart" class="btn ghost" title="重新开始本章">↺ 重练</button>
+      </div>
+    </div>
+    <div id="reader-scroll">
+      <div id="reader-text"></div>
+      <div id="start-hint" class="start-hint">直接开始打字即可 · 打错会标红提示 · 鼠标悬停单词查看释义</div>
+    </div>
+    <div id="reader-status">
+      <div class="progress-wrap"><div id="progress-bar"></div></div>
+      <div class="stat"><span id="stat-progress">0%</span><label>进度</label></div>
+      <div class="stat"><span id="stat-words">0/0</span><label>词数</label></div>
+      <div class="stat"><span id="stat-wpm">0</span><label>词/分</label></div>
+      <div class="stat"><span id="stat-acc">100%</span><label>正确率</label></div>
+      <div class="stat"><span id="stat-errors">0</span><label>错误</label></div>
+      <div class="stat"><span id="stat-time">0:00</span><label>用时</label></div>
+    </div>
+    <div id="finish-overlay" class="overlay hidden">
+      <div class="finish-card">
+        <div class="finish-emoji">🎉</div>
+        <h2 id="finish-title">本章完成！</h2>
+        <div id="finish-stats" class="finish-stats"></div>
+        <div id="finish-next" class="sub"></div>
+        <div class="finish-actions">
+          <button id="btn-again" class="btn">↺ 再练一次</button>
+          <button id="btn-next-chapter" class="btn primary">下一章 →</button>
+          <button id="btn-finish-back" class="btn ghost">返回章节列表</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 背单词 -->
+  <section id="view-words" class="view hidden">
+    <div class="view-head">
+      <div>
+        <h1>背单词</h1>
+        <p class="sub">收藏的单词在这里卡片式学习，每词配 3 条例句，例句中目标词高亮。</p>
+      </div>
+      <span id="words-count" class="dict-badge">尚未收藏单词</span>
+    </div>
+    <div id="words-chips" class="words-chips"></div>
+    <div id="words-empty" class="empty hidden">
+      <div class="empty-icon">⭐</div>
+      <p>还没有收藏单词</p>
+      <p class="sub">阅读时悬停单词、或在「离线词典」查词，点「☆ 收藏」即可加入这里</p>
+    </div>
+    <div id="words-card-wrap" class="words-card-wrap hidden">
+      <div id="words-card" class="words-card"></div>
+      <div class="words-nav">
+        <button id="btn-word-prev" class="btn ghost">← 上一个</button>
+        <span id="words-pos" class="words-pos">1 / 1</span>
+        <button id="btn-word-next" class="btn ghost">下一个 →</button>
+        <button id="btn-word-remove" class="btn danger-ghost">🗑 移除收藏</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 词典管理 -->
+  <section id="view-dict" class="view hidden">
+    <div class="view-head">
+      <div>
+        <h1>离线词典</h1>
+        <p class="sub">导入后，鼠标悬停单词即可查看释义、音标、词形变化，完全离线。</p>
+      </div>
+      <button id="btn-import-dict" class="btn primary">＋ 导入词典</button>
+      <input type="file" id="file-dict" accept=".csv,.json,.mdx,.eudic,.zip" hidden>
+    </div>
+    <div class="dict-cards">
+      <div class="card">
+        <h3>📦 当前词典</h3>
+        <div id="dict-stats" class="dict-stats">尚未导入</div>
+        <div class="row">
+          <button id="btn-clear-dict" class="btn danger-ghost">清空词典</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>⬇️ 获取离线词典</h3>
+        <p class="sub"><b>方式一：ECDICT 英汉词典（推荐）</b> —— 打开 <a href="https://github.com/skywind3000/ECDICT/releases" target="_blank" rel="noopener">ECDICT Releases</a>，下载 <b>ecdict-eudic-28.zip</b>（欧路词典版，约 340 万词条含短语）或 <b>ecdict-mdx-28.zip</b>（MDX 版）。<b>zip 无需解压，直接导入即可</b>，也支持解压后的 .eudic / .mdx 文件。词条较多，导入需要几分钟。</p>
+        <p class="sub"><b>方式二：MDX 词典</b> —— 支持 Mdict 格式（.mdx），网上流传的有道、牛津、朗文、柯林斯等离线词典多为该格式，下载后直接导入。</p>
+        <p class="sub"><b>方式三：CSV / JSON</b> —— ECDICT 仓库内的 ecdict.csv（约 77 万词条，含音标、词形变化、考试标签），或自定义 CSV / JSON（至少含 word 与 translation 两列）。</p>
+        <p class="sub">有道官方客户端的离线包为私有格式，无法直接导入，请使用其 MDX 版本。未导入词典时，联网状态自动查询在线词典补充。</p>
+      </div>
+      <div class="card wide">
+        <h3>🔍 查词测试</h3>
+        <div class="row">
+          <input type="text" id="dict-search-input" placeholder="输入单词，如 curious / went / children" autocomplete="off">
+          <button id="btn-dict-search" class="btn">查询</button>
+        </div>
+        <div id="dict-search-result"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="tooltip" class="tooltip hidden"></div>
+<button id="sel-trans-btn" class="sel-trans-btn hidden">🌐 翻译</button>
+<div id="trans-panel" class="trans-panel hidden">
+  <div class="trans-head">
+    <span>句子翻译</span>
+    <button id="trans-close" class="btn ghost icon" title="关闭">✕</button>
+  </div>
+  <div id="trans-src" class="trans-src"></div>
+  <div id="trans-zh" class="trans-zh"></div>
+</div>
+<div id="key-hint" class="key-hint hidden"></div>
+<div id="error-flash"></div>
+<div id="toast-wrap"></div>
+
+<div id="import-overlay" class="overlay hidden">
+  <div class="import-card">
+    <div class="spinner"></div>
+    <h2 id="import-title">正在导入…</h2>
+    <div class="progress-wrap big"><div id="import-bar"></div></div>
+    <p id="import-detail" class="sub"></p>
+  </div>
+</div>
+
+<div id="confirm-overlay" class="overlay hidden">
+  <div class="confirm-card">
+    <h2 id="confirm-title">确认</h2>
+    <p id="confirm-text" class="sub"></p>
+    <div class="finish-actions">
+      <button id="confirm-ok" class="btn danger">确认</button>
+      <button id="confirm-cancel" class="btn ghost">取消</button>
+    </div>
+  </div>
+</div>
+
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/pako.min.js"></script>
+<script src="data/builtin.js"></script>
+<script src="data/sample.js"></script>
+<script src="js/storage.js"></script>
+<script src="js/translate.js"></script>
+<script src="js/dict.js"></script>
+<script src="js/words.js"></script>
+<script src="js/books.js"></script>
+<script src="js/online.js"></script>
+<script src="js/tts.js"></script>
+<script src="js/reader.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# 依赖与构建产物
+node_modules/
+build/
+dist/
+__pycache__/
+*.pyc
+
+# 测试生成的截图与音频
+test/shots/
+demo-*.mp3
