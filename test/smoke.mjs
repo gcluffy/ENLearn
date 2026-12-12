@@ -23,6 +23,9 @@ page.on('pageerror', e => pageErrors.push(e.message));
 try {
   console.log('[1] 书架 / 示例书 / 内置词典');
   await page.goto(BASE, { waitUntil: 'networkidle2', timeout: 30000 });
+  await sleep(800);
+  await page.evaluate(async () => { await Store.put('meta', { key: 'onboarded', value: true }); document.getElementById('onboard-overlay').classList.add('hidden'); });
+  await page.click('.nav-btn[data-nav="library"]');
   await page.waitForSelector('.book-card', { timeout: 10000 });
   check('示例书已就位', (await page.$$('.book-card')).length >= 1);
   check('内置词典已加载', /内置词典/.test(await page.$eval('#dict-badge', el => el.textContent)));
@@ -35,6 +38,7 @@ try {
   console.log('[3] 学习模式：手动空格 / 错误提示');
   await page.click('.chapter-item');
   await page.waitForSelector('#view-reader:not(.hidden)');
+  await page.click('#mode-learn');
   const total = await page.$$eval('#reader-text .word', els => els.length);
   check('第一章单词数 > 300', total > 300, 'got ' + total);
   await page.keyboard.type('Alice', { delay: 8 });
@@ -360,7 +364,7 @@ try {
   await page.waitForSelector('#dict-search-result .tt-collect', { timeout: 8000 });
   await page.click('#dict-search-result .tt-collect');
   await sleep(200);
-  check('查词结果收藏按钮变为已收藏', (await page.$eval('#dict-search-result .tt-collect', el => el.textContent)).includes('已收藏'));
+  check('查词结果收藏按钮变为已收藏', (await page.$eval('#dict-search-result .tt-collect', el => el.textContent)).includes('已在生词本'));
   await page.evaluate(() => Words.toggle('study'));
   await sleep(200);
   await page.click('.nav-btn[data-nav="words"]');
@@ -457,6 +461,97 @@ try {
   await page.waitForSelector('#online-grid .issue-card.imported', { timeout: 8000 });
   check('返回在线书库状态保持', true);
 
+
+  console.log('[14] 首页 / 水平测试 / 阅读模式默认 / 背诵回写 SRS / 复习会话 / 我的');
+  await page.click('.nav-btn[data-nav="home"]');
+  await page.waitForSelector('#view-home:not(.hidden)');
+  check('首页为默认入口且含开始复习按钮', (await page.$('#home-start')) !== null);
+  check('首页任务数字已渲染', (await page.$eval('#home-new', el => el.textContent)) !== '');
+  check('首页周打卡 7 格', (await page.$$('#home-week .wk')).length === 7);
+
+  await page.evaluate(() => Levels.openTest());
+  await sleep(1500);
+  const lvText = await page.$eval('#levels-body', el => el.textContent);
+  check('词汇量测试出题或提示需 ECDICT', /认识|抽样失败|需要 ECDICT/.test(lvText), lvText.slice(0, 60));
+  if (/认识/.test(lvText)) {
+    for (let k = 0; k < 42; k++) {
+      const yes = await page.$('#levels-body [data-lv="yes"]');
+      if (!yes) break;
+      await yes.click();
+      await sleep(20);
+    }
+    await page.waitForSelector('#levels-body .lv-big', { timeout: 8000 }).catch(() => {});
+    const big = await page.$eval('#levels-body', el => el.textContent);
+    check('测试结束给出估算词汇量', /估算词汇量/.test(big) && /\d/.test(big));
+    await page.evaluate(() => document.querySelector('#levels-body [data-lv="close"]').click());
+  } else {
+    await page.evaluate(() => document.querySelector('#levels-body [data-lv="close"]') && document.querySelector('#levels-body [data-lv="close"]').click());
+    check('测试兜底提示正常', true);
+  }
+  await sleep(300);
+
+  await page.evaluate(async () => { await Words.toggle('alice', 'Alice was beginning to get very tired.', 'Sample'); });
+  // 前面的测试已清空书架，这里按 seedSample 的方式重新放入示例书
+  await page.evaluate(async () => {
+    const s = window.SAMPLE_BOOK;
+    await Store.put('books', { id: 'b-sample', title: s.title, author: s.author, format: 'txt', addedAt: Date.now(), sample: true,
+      chapters: s.chapters.map((c, i) => ({ id: 'c' + (i + 1), title: c.title, text: c.text, words: Books.countWords(c.text) })) });
+  });
+  const sampleId = 'b-sample';
+  await page.evaluate(id => Books.openBook(id), sampleId);
+  await page.waitForSelector('#view-chapters:not(.hidden)');
+  await page.click('.chapter-item');
+  await page.waitForSelector('#view-reader:not(.hidden)');
+  check('阅读页默认为阅读模式', await page.$eval('#mode-read', el => el.classList.contains('active')));
+  check('阅读模式显示读完按钮', await page.$eval('#btn-read-done', el => !el.classList.contains('hidden')));
+  await page.keyboard.type('Alice', { delay: 5 });
+  check('阅读模式下打字不改变单词状态', (await page.$$eval('#reader-text .word.done', els => els.length)) === 0);
+  check('阅读模式生词有底色标记', (await page.$$eval('#reader-text .word.st-new', els => els.length)) >= 1);
+
+  await page.click('#mode-recite');
+  await sleep(150);
+  await page.keyboard.type('Alice', { delay: 5 });
+  await sleep(400);
+  const logged = await page.evaluate(async () => (await Store.getAll('reviewlog')).filter(r => r.word === 'alice' && r.source === 'recite').length);
+  check('背诵整词后回写复习记录', logged >= 1, 'logged=' + logged);
+  check('背诵整词后仍显示原词', await page.$eval('#reader-text .word', el => el.textContent === 'Alice'));
+
+  // 确保队列中有一个未学新词（前面的测试已移出了部分生词）
+  await page.evaluate(async () => { if (!(await Store.get('words', 'kingdom'))) await Learn.addWord('kingdom', { ctx: 'The kingdom was large.', bookTitle: 'Sample' }); });
+  await page.click('.nav-btn[data-nav="words"]');
+  await page.waitForSelector('#view-words:not(.hidden)');
+  await page.waitForSelector('#words-start-review:not([disabled])', { timeout: 8000 });
+  await page.click('#words-start-review');
+  await page.waitForSelector('#review-panel:not(.hidden) .rv-kind', { timeout: 15000 });
+  check('复习会话出现题目', true);
+  for (let k = 0; k < 12; k++) {
+    if (await page.$('#rv-body #rv-back')) break;
+    const opt = await page.$('#rv-body .rv-opt:not([disabled])');
+    const inp = await page.$('#rv-body #rv-input');
+    if (opt) { await opt.click(); }
+    else if (inp) { await page.type('#rv-body #rv-input', 'zzz'); await page.click('#rv-body #rv-submit'); }
+    await page.waitForSelector('#rv-body .rv-grade', { timeout: 8000 }).catch(() => {});
+    await page.click('#rv-body .rv-grade.sug').catch(() => {});
+    await sleep(200);
+  }
+  check('复习会话结束出现完成页', (await page.$('#rv-body #rv-back')) !== null || (await page.$('#rv-body .rv-done')) !== null);
+  const logCount = await page.evaluate(async () => (await Store.getAll('reviewlog')).filter(r => r.source === 'review').length);
+  check('复习会话写入复习记录', logCount >= 2, 'count=' + logCount);
+  await page.click('#rv-body #rv-back').catch(() => {});
+  await sleep(200);
+  check('返回后词库列表恢复', await page.$eval('#words-browse', el => !el.classList.contains('hidden')));
+
+  await page.click('.nav-btn[data-nav="me"]');
+  await page.waitForSelector('#view-me:not(.hidden)');
+  check('我的页面显示近 7 天柱状图', (await page.$$('#me-week .bar-col')).length === 7);
+  check('我的页面显示备份入口', (await page.$('#btn-export-backup')) !== null);
+  await page.select('#opt-newper', '20');
+  await sleep(100);
+  check('学习目标设置可保存', (await page.evaluate(() => Learn.settings().newPerDay)) === 20);
+  await page.select('#opt-newper', '10');
+
+  console.log('[14b] 页面 JS 错误（新功能）');
+  check('新功能无页面 JS 错误', pageErrors.filter(m => !/favicon|net::ERR|Failed to load resource/i.test(m)).length === 0, pageErrors.join(' | '));
   console.log('[13] 页面 JS 错误');
   const realErrors = pageErrors.filter(m => !/favicon|net::ERR|Failed to load resource/i.test(m));
   check('无页面 JS 错误', realErrors.length === 0, realErrors.join(' | '));

@@ -36,6 +36,14 @@ ONLINE_SOURCES = {
 }
 ONLINE_LIST_TTL = 6 * 3600
 
+# 句子 / 段落翻译：服务端请求规避浏览器 CORS，并优先使用国内可达的 Bing 翻译
+TRANSLATE_MAX_CHARS = 2000
+TRANSLATE_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+_TRANS_CACHE = {}
+_TRANS_LOCK = threading.Lock()
+_TRANS_CACHE_MAX = 600
+
 
 def online_cache_dir():
     base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
@@ -186,6 +194,132 @@ def tts_synthesize(text, voice, rate):
     return asyncio.run(run())
 
 
+_BING_STATE = {"host": "", "ig": "", "iid": "", "key": "", "token": "", "exp": 0}
+_BING_LOCK = threading.Lock()
+
+
+def _bing_session(force=False):
+    """获取 Bing 翻译页的 IG 与防滥用参数；网页端免费接口，无需 API Key。"""
+    import urllib.request
+    now = time.time()
+    with _BING_LOCK:
+        if not force and _BING_STATE["ig"] and _BING_STATE["exp"] > now:
+            return dict(_BING_STATE)
+    for host in ("https://cn.bing.com", "https://www.bing.com"):
+        try:
+            req = urllib.request.Request(host + "/translator", headers={
+                "User-Agent": TRANSLATE_UA,
+                "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+            })
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                html = resp.read().decode("utf-8", "replace")
+            ig = re.search(r'IG:"([0-9A-Fa-f]+)"', html)
+            iid = re.search(r'data-iid="([^"]+)"', html)
+            abuse = re.search(
+                r'params_AbusePreventionHelper\s*=\s*\[(\d+),"([^"]+)",(\d+)\]', html)
+            if not ig or not abuse:
+                continue
+            sess = {
+                "host": host,
+                "ig": ig.group(1),
+                "iid": (iid.group(1) if iid else "translator.5023") + ".1",
+                "key": abuse.group(1),
+                "token": abuse.group(2),
+                "exp": now + 600,
+            }
+            with _BING_LOCK:
+                _BING_STATE.update(sess)
+            return sess
+        except Exception:
+            continue
+    return None
+
+
+def bing_translate(text, to="zh-Hans"):
+    import urllib.request
+    for attempt in (0, 1):
+        sess = _bing_session(force=attempt > 0)
+        if not sess:
+            break
+        url = "%s/ttranslatev3?isVertical=1&&IG=%s&IID=%s" % (sess["host"], sess["ig"], sess["iid"])
+        body = urllib.parse.urlencode({
+            "fromLang": "auto-detect", "text": text, "to": to,
+            "token": sess["token"], "key": sess["key"],
+        }).encode("utf-8")
+        req = urllib.request.Request(url, data=body, headers={
+            "User-Agent": TRANSLATE_UA,
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Referer": sess["host"] + "/translator",
+        })
+        try:
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                raw = resp.read().decode("utf-8", "replace")
+        except Exception:
+            continue
+        if not raw.strip():
+            continue
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(data, list) and data:
+            items = data[0].get("translations") or []
+            if items and items[0].get("text"):
+                return items[0]["text"].strip()
+        # statusCode 204/205 表示参数失效：刷新 token 后重试一次
+    raise RuntimeError("bing translate failed")
+
+
+def mymemory_translate(text, to="zh-CN"):
+    import urllib.request
+    url = "https://api.mymemory.translated.net/get?q=%s&langpair=en|%s" % (
+        quote(text[:480]), quote(to))
+    req = urllib.request.Request(url, headers={"User-Agent": TRANSLATE_UA})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        data = json.loads(resp.read().decode("utf-8", "replace"))
+    out = ((data or {}).get("responseData") or {}).get("translatedText") or ""
+    out = out.strip()
+    if not out or re.search(r"MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID", out, re.I):
+        raise RuntimeError("mymemory empty")
+    return out
+
+
+def google_translate(text, to="zh-CN"):
+    import urllib.request
+    url = ("https://translate.googleapis.com/translate_a/single"
+           "?client=gtx&sl=en&tl=%s&dt=t&q=%s" % (quote(to), quote(text)))
+    req = urllib.request.Request(url, headers={"User-Agent": TRANSLATE_UA})
+    with urllib.request.urlopen(req, timeout=6) as resp:
+        data = json.loads(resp.read().decode("utf-8", "replace"))
+    out = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0])
+    if not out.strip():
+        raise RuntimeError("google empty")
+    return out.strip()
+
+
+def translate_text(text):
+    """按 Bing → MyMemory → Google 顺序尝试，返回 (译文, 服务名)。"""
+    key = text.strip()
+    now = time.time()
+    with _TRANS_LOCK:
+        hit = _TRANS_CACHE.get(key)
+    if hit and now - hit[0] < 7 * 86400:
+        return hit[1], hit[2]
+    last = None
+    for name, fn in (("bing", bing_translate), ("mymemory", mymemory_translate), ("google", google_translate)):
+        try:
+            out = fn(key)
+            if out:
+                with _TRANS_LOCK:
+                    _TRANS_CACHE[key] = (now, out, name)
+                    while len(_TRANS_CACHE) > _TRANS_CACHE_MAX:
+                        _TRANS_CACHE.pop(next(iter(_TRANS_CACHE)))
+                return out, name
+        except Exception as e:
+            last = e
+    raise last or RuntimeError("all translate providers failed")
+
+
 def fetch_examples(word):
     """从有道词典抓取双语例句（最多 3 条）。需联网；服务端请求规避浏览器 CORS。"""
     import urllib.request
@@ -237,7 +371,58 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == "/online/download":
             self.handle_online_download(parsed.query)
             return
+        if parsed.path == "/translate":
+            self.handle_translate(parsed.query)
+            return
         super().do_GET()
+
+    def do_POST(self):
+        parsed = urlsplit(self.path)
+        if parsed.path == "/translate":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if length <= 0 or length > 64 * 1024:
+                self.send_error(400, "bad body")
+                return
+            try:
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+            except Exception:
+                self.send_error(400, "bad json")
+                return
+            text = str((body or {}).get("text") or "").strip()
+            self.respond_translate(text)
+            return
+        self.send_error(405, "method not allowed")
+
+    def handle_translate(self, query):
+        params = parse_qs(query)
+        text = (params.get("text") or [""])[0].strip()
+        self.respond_translate(text)
+
+    def respond_translate(self, text):
+        if not text:
+            self.send_error(400, "missing text")
+            return
+        if len(text) > TRANSLATE_MAX_CHARS:
+            text = text[:TRANSLATE_MAX_CHARS]
+        try:
+            out, provider = translate_text(text)
+        except Exception:
+            payload = json.dumps({"ok": False, "error": "translate unavailable"}, ensure_ascii=False).encode("utf-8")
+            self.send_response(502)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        payload = json.dumps({"ok": True, "text": out, "provider": provider}, ensure_ascii=False).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
 
     def handle_tts(self, query):
         params = parse_qs(query)

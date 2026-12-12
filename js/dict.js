@@ -172,40 +172,29 @@ const Dict = (() => {
     }
   }
 
-  let mdxStyle = '';
-  async function loadMdxStyle() {
-    const m = await Store.get('meta', 'mdxStyle');
-    mdxStyle = (m && m.value) || '';
-  }
-
   function sanitizeHtml(htmlStr) {
+    // Imported MDX is untrusted content: retain formatting tags only, with no
+    // attributes, styles, links or remote resources.
     const doc = new DOMParser().parseFromString(String(htmlStr), 'text/html');
-    doc.querySelectorAll('script,style,link,meta,iframe,object,embed,form,input,button,svg').forEach(e => e.remove());
-    doc.querySelectorAll('*').forEach(el => {
-      for (const a of Array.from(el.attributes)) {
-        if (/^on/i.test(a.name)) el.removeAttribute(a.name);
-        else if (/^(href|src)$/i.test(a.name) && /^\s*javascript:/i.test(a.value)) el.removeAttribute(a.name);
+    const allowed = new Set(['A', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'BR', 'HR', 'P', 'DIV', 'SPAN', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD', 'SUB', 'SUP', 'SMALL']);
+    doc.querySelectorAll('script,style,link,meta,iframe,object,embed,form,input,button,svg,math,video,audio,source,img').forEach(e => e.remove());
+    for (const el of Array.from(doc.body.querySelectorAll('*'))) {
+      if (!allowed.has(el.tagName)) {
+        el.replaceWith(...Array.from(el.childNodes));
+        continue;
       }
+      for (const attr of Array.from(el.attributes)) el.removeAttribute(attr.name);
       if (el.tagName === 'A') {
-        const href = el.getAttribute('href') || '';
-        if (/^(entry|sound):\/\//i.test(href)) {
-          const b = doc.createElement('b');
-          b.textContent = el.textContent;
-          el.replaceWith(b);
-        } else {
-          el.setAttribute('target', '_blank');
-          el.setAttribute('rel', 'noopener');
-        }
-      } else if (el.tagName === 'IMG') {
-        el.replaceWith(doc.createTextNode(' [图] '));
+        const replacement = doc.createElement('span');
+        replacement.textContent = el.textContent;
+        el.replaceWith(replacement);
       }
-    });
-    const style = mdxStyle ? '<style>' + mdxStyle.replace(/<\/style/gi, '') + '</style>' : '';
-    return style + doc.body.innerHTML;
+    }
+    return doc.body.innerHTML;
   }
 
   /* ---------- 渲染词条卡片 ---------- */
-  function renderEntry(entry, queryWord) {
+  function renderEntry(entry, queryWord, opts) {
     if (!entry) return '<div class="tt-none">查询失败（离线且本地词典未收录）</div>';
     const w = entry.word || queryWord;
     if (entry.notFound) {
@@ -220,9 +209,11 @@ const Dict = (() => {
     html += `<span class="tt-audio">
       <button data-audio="${esc(queryWord || w)}" data-type="1" title="英式发音">🔊 英</button>
       <button data-audio="${esc(queryWord || w)}" data-type="2" title="美式发音">🔊 美</button>
-    </span><button class="tt-collect" data-collect="${esc(queryWord || w)}" title="收藏到背单词">☆ 收藏</button></div>`;
+    </span><button class="tt-collect" data-collect="${esc(queryWord || w)}" title="加入生词本，在「词库」中复习">＋ 加入生词本</button></div>`;
     if (entry.html) {
-      html += '<div class="tt-mdx">' + sanitizeHtml(entry.html) + '</div>';
+      html += (opts && opts.compact)
+        ? '<details class="tt-more" open><summary>释义</summary><div class="tt-mdx">' + sanitizeHtml(entry.html) + '</div></details>'
+        : '<div class="tt-mdx">' + sanitizeHtml(entry.html) + '</div>';
       html += '<div class="tt-source">离线 MDX 词典</div>';
       return html;
     }
@@ -256,6 +247,12 @@ const Dict = (() => {
       : entry.source === 'builtin' ? '内置基础词典 · 导入 ECDICT 获得完整释义'
       : '离线词典';
     html += `<div class="tt-source">${src}</div>`;
+    if (opts && opts.compact) {
+      // 悬停卡默认只显示释义，词形 / 例句 / 标签收进「更多」
+      const i = html.indexOf('<div class="tt-section">');
+      const j = html.lastIndexOf('<div class="tt-source">');
+      if (i > 0 && j > i) html = html.slice(0, i) + '<details class="tt-more"><summary>更多释义 · 词形 · 例句</summary>' + html.slice(i, j) + '</details>' + html.slice(j);
+    }
     return html;
   }
 
@@ -551,8 +548,6 @@ const Dict = (() => {
       }
     }
     if (batch.length) await Store.putBatch('dict', batch);
-    if (attrs.StyleSheet) await Store.put('meta', { key: 'mdxStyle', value: attrs.StyleSheet });
-    await loadMdxStyle();
     return total;
   }
 
@@ -692,5 +687,5 @@ const Dict = (() => {
     await Store.put('meta', { key: 'builtinSeeded', value: true, at: Date.now() });
   }
 
-  return { normalize, lookup, renderEntry, play, importFile, seedBuiltin, parseExchange, esc, loadMdxStyle, examples };
+  return { normalize, lookup, renderEntry, play, importFile, seedBuiltin, parseExchange, esc, examples };
 })();

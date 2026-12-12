@@ -5,29 +5,122 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ENLearn · 英语学习</title>
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/features.css">
 <script>try { document.documentElement.dataset.theme = localStorage.getItem('enlearn-theme') || 'dark'; } catch (e) {}</script>
 </head>
 <body>
 <header id="topbar">
   <div class="brand" id="brand-home"><span class="brand-icon">📖</span> ENLearn</div>
   <nav id="main-nav">
-    <button class="nav-btn active" data-nav="library">我的电子书</button>
+    <button class="nav-btn active" data-nav="home"><span class="ni" data-icon="home"></span>首页</button>
+    <button class="nav-btn" data-nav="library"><span class="ni" data-icon="book"></span>书架</button>
     <div class="nav-drop" id="nav-online">
-      <button class="nav-btn" data-nav="online" id="btn-nav-online" aria-haspopup="true" title="在线期刊书库">在线书库 ▾</button>
+      <button class="nav-btn" data-nav="online" id="btn-nav-online" aria-haspopup="true" title="在线期刊书库"><span class="ni" data-icon="globe"></span>在线书库 ▾</button>
       <div class="nav-submenu hidden" id="online-submenu">
         <button class="nav-sub-item" data-source="new_yorker">📰 纽约客 <span class="sub">The New Yorker</span></button>
       </div>
     </div>
-    <button class="nav-btn" data-nav="words">背单词</button>
-    <button class="nav-btn" data-nav="dict">离线词典</button>
+    <button class="nav-btn" data-nav="words"><span class="ni" data-icon="layers"></span>词库</button>
+    <button class="nav-btn" data-nav="dict"><span class="ni" data-icon="dict"></span>离线词典</button>
+    <button class="nav-btn" data-nav="me"><span class="ni" data-icon="user"></span>我的</button>
   </nav>
   <div id="dict-badge" class="dict-badge" title="词典状态">词典加载中…</div>
   <button id="btn-theme" class="theme-btn" title="切换主题：深色 / 浅色 / 护眼">🌙</button>
 </header>
 
 <main id="main">
+  <!-- 首页 -->
+  <section id="view-home" class="view">
+    <div id="home-banners" class="home-banners"></div>
+    <div class="home-grid">
+      <div class="card task-card">
+        <div class="task-main">
+          <div class="task-kicker">今日任务</div>
+          <h1 class="task-title">先复习，再阅读</h1>
+          <p id="home-task-sub" class="sub"></p>
+          <div class="task-counts">
+            <div><b id="home-new">0</b><span>新词</span></div>
+            <div><b id="home-rev">0</b><span>到期复习</span></div>
+          </div>
+          <button id="home-start" class="btn primary big">开始今日复习</button>
+        </div>
+        <div id="home-ring" class="ring big" style="--p:0"><i id="home-ring-val">0%</i></div>
+      </div>
+      <div class="card streak-card">
+        <div class="streak-top"><span class="flame" data-icon="flame"></span><b id="home-streak">0</b><span>天连续学习</span></div>
+        <div id="home-week" class="home-week"></div>
+      </div>
+      <div id="home-continue" class="card cont-card hidden">
+        <div class="cont-body"><div class="cc-label">继续学习</div><div id="home-cont-title" class="cc-title"></div><div id="home-cont-sub" class="sub"></div></div>
+        <button id="home-cont-go" class="btn primary">继续 →</button>
+      </div>
+      <div class="card level-card" id="home-level"></div>
+      <div class="card rec-wrap">
+        <div class="card-h">为你推荐</div>
+        <div id="home-rec" class="rec-list"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 我的 -->
+  <section id="view-me" class="view hidden">
+    <div class="view-head">
+      <div>
+        <h1>我的</h1>
+        <p class="sub">学习数据、学习目标、提醒与备份</p>
+      </div>
+    </div>
+    <div class="me-stats">
+      <div class="stat-card"><span>估算词汇量</span><b id="me-vocab">未测试</b><small id="me-vocab-sub"></small><button id="btn-retest" class="btn ghost small">测试 / 重测</button></div>
+      <div class="stat-card"><span>已掌握</span><b id="me-mastered">0</b><small>复习间隔 ≥ 21 天</small></div>
+      <div class="stat-card"><span>学习中</span><b id="me-learning">0</b><small>含复习中的词</small></div>
+      <div class="stat-card"><span>生词总数</span><b id="me-total">0</b><small>错题 <span id="me-wrong">0</span></small></div>
+      <div class="stat-card"><span>读完章节</span><b id="me-chapters">0</b><small>共 <span id="me-books">0</span> 本书</small></div>
+    </div>
+    <div class="me-grid">
+      <div class="card">
+        <div class="card-h">近 7 天复习</div>
+        <div id="me-week-sub" class="sub"></div>
+        <div id="me-week" class="bar-chart"></div>
+      </div>
+      <div class="card">
+        <div class="card-h">学习目标与提醒</div>
+        <div class="set-row"><span>每天新词</span>
+          <select id="opt-newper" class="pop-select"><option value="5">5 个</option><option value="10">10 个</option><option value="20">20 个</option><option value="30">30 个</option></select></div>
+        <div class="set-row"><span>每日复习上限</span>
+          <select id="opt-revmax" class="pop-select"><option value="50">50 次</option><option value="100">100 次</option><option value="200">200 次</option><option value="1000">不限</option></select></div>
+        <div class="set-row"><span>学习提醒时间</span><input id="opt-reminder" type="time" class="pop-select"></div>
+        <p class="sub" id="opt-notify-state"></p>
+        <div class="set-row"><label class="opt"><input type="checkbox" id="opt-typesound"> 打字音效（精读模式）</label></div>
+      </div>
+      <div class="card">
+        <div class="card-h">数据与备份</div>
+        <p class="sub" id="me-export-state"></p>
+        <p class="sub" id="me-autosnap"></p>
+        <div class="row wrap">
+          <button id="btn-export-backup" class="btn ghost"><span class="bi" data-icon="upload"></span>导出备份</button>
+          <button id="btn-restore-backup" class="btn ghost"><span class="bi" data-icon="download"></span>恢复备份</button>
+          <button id="btn-restore-auto" class="btn ghost"><span class="bi" data-icon="refresh"></span>从自动快照恢复</button>
+        </div>
+        <p class="sub">备份包含书籍、学习进度、生词与复习记录；离线词典需单独保存。</p>
+        <input type="file" id="file-backup" accept=".json,application/json" hidden>
+      </div>
+      <div class="card">
+        <div class="card-h">离线词典</div>
+        <p class="sub">导入 ECDICT 后可进行词汇量测试，并估算书籍难度。</p>
+        <button class="btn ghost" data-nav-go="dict">管理离线词典</button>
+      </div>
+      <div class="card">
+        <div class="card-h">隐私与本地事件</div>
+        <p class="sub">加入生词、完成复习、读完章节等行为仅记录在本机，用于你查看统计。当前版本不上传任何数据。</p>
+        <p class="sub">本机已记录 <b id="me-events">0</b> 条事件</p>
+        <div class="row wrap"><button id="btn-ev-export" class="btn ghost">导出事件</button><button id="btn-ev-clear" class="btn danger-ghost">清空事件</button></div>
+      </div>
+    </div>
+  </section>
+
   <!-- 书架 -->
-  <section id="view-library" class="view">
+  <section id="view-library" class="view hidden">
     <div class="view-head">
       <div>
         <h1>我的书架</h1>
@@ -53,7 +146,17 @@
       <button id="cc-go" class="btn primary">继续 →</button>
     </div>
     <div id="drop-hint" class="drop-hint">支持 .txt / .epub 格式，也可以直接把文件拖进窗口</div>
+    <div id="lib-filters" class="words-filter lib-filters">
+      <button class="chip-btn active" data-lf="all">全部</button>
+      <button class="chip-btn" data-lf="A">入门</button>
+      <button class="chip-btn" data-lf="B1">进阶</button>
+      <button class="chip-btn" data-lf="B2">中高阶</button>
+      <button class="chip-btn" data-lf="C1">高阶</button>
+      <button class="chip-btn" data-lf="unread">未开始</button>
+      <button class="chip-btn" data-lf="done">已读完</button>
+    </div>
     <div id="book-grid" class="book-grid"></div>
+    <div id="library-nomatch" class="empty hidden"><p>没有符合当前筛选的书籍</p></div>
     <div id="library-empty" class="empty hidden">
       <div class="empty-icon">📚</div>
       <p>书架还是空的</p>
@@ -99,14 +202,19 @@
       <button id="btn-back-chapters" class="btn ghost">← 章节</button>
       <div id="reader-title" class="reader-title"></div>
       <div class="mode-switch" id="mode-switch">
-        <button id="mode-learn" class="active" title="显示全文，逐词打字学习">✏️ 学习</button>
-        <button id="mode-recite" title="隐藏单词，凭记忆打字背诵">🧠 背诵</button>
-        <button id="mode-dictate" title="隐藏单词，听发音输入单词">🎧 听写</button>
+        <button id="mode-read" class="active" title="不打字，悬停查词，滚动读完本章"><span class="mi" data-icon="book"></span>阅读</button>
+        <button id="mode-learn" title="逐词打字，强化记忆"><span class="mi" data-icon="pen"></span>打字精读</button>
+        <button id="mode-recite" title="隐藏单词，凭记忆打字背诵"><span class="mi" data-icon="brain"></span>背诵</button>
+        <button id="mode-dictate" title="隐藏单词，听发音输入单词"><span class="mi" data-icon="headphones"></span>听写</button>
       </div>
       <div class="reader-tools">
         <button id="btn-play" class="btn ghost" title="朗读整篇（高清神经网络语音，整段连贯朗读，从当前段落开始）">▶ 播放</button>
         <button id="btn-speed" class="btn ghost" title="播放速度：点击在 0.5 / 0.75 / 1.0 / 1.25 / 1.5 之间循环">1.0×</button>
         <button id="btn-bilingual" class="btn ghost" title="在每段下方显示/隐藏中文翻译（首次需联网，之后离线可用）">🌐 双语</button>
+        <button id="btn-read-done" class="btn ghost hidden" title="标记本章已读完"><span class="bi" data-icon="check"></span>读完本章</button>
+        <button id="btn-loop" class="btn ghost" title="循环朗读当前段落"><span class="bi" data-icon="loop"></span>循环</button>
+        <button id="btn-blind" class="btn ghost" title="盲听：隐藏正文，悬停才显示"><span class="bi" data-icon="eye"></span>盲听</button>
+        <button id="btn-skip" class="btn ghost hidden" title="跳过当前词（Tab），计为未掌握"><span class="bi" data-icon="skip"></span>跳过</button>
         <button id="btn-hint" class="btn ghost hidden" title="显示当前单词（记为一次提示）">💡 提示</button>
         <button id="btn-replay" class="btn ghost hidden" title="重新播放当前单词发音">🔊 重听</button>
         <div class="pop-wrap">
@@ -173,28 +281,54 @@
     </div>
   </section>
 
-  <!-- 背单词 -->
+  <!-- 词库 / 复习 -->
   <section id="view-words" class="view hidden">
     <div class="view-head">
       <div>
-        <h1>背单词</h1>
-        <p class="sub">收藏的单词在这里卡片式学习，每词配 3 条例句，例句中目标词高亮。</p>
+        <h1>词库</h1>
+        <p class="sub">阅读时加入生词，系统按遗忘曲线安排复习；每词的释义与原文语境在这里学习。</p>
       </div>
-      <span id="words-count" class="dict-badge">尚未收藏单词</span>
+      <span id="words-count" class="dict-badge">生词本为空</span>
     </div>
-    <div id="words-chips" class="words-chips"></div>
-    <div id="words-empty" class="empty hidden">
-      <div class="empty-icon">⭐</div>
-      <p>还没有收藏单词</p>
-      <p class="sub">阅读时悬停单词、或在「离线词典」查词，点「☆ 收藏」即可加入这里</p>
+    <div id="review-entry" class="review-entry">
+      <div class="re-main">
+        <div class="re-title"><span class="bi" data-icon="target"></span>今日复习</div>
+        <div id="words-due-count" class="re-sub">今日任务</div>
+        <div id="words-stats" class="words-stats"></div>
+      </div>
+      <div class="re-actions">
+        <button id="words-start-review" class="btn primary">开始复习</button>
+        <button id="words-practice" class="btn ghost">加练已学词</button>
+      </div>
     </div>
-    <div id="words-card-wrap" class="words-card-wrap hidden">
-      <div id="words-card" class="words-card"></div>
-      <div class="words-nav">
-        <button id="btn-word-prev" class="btn ghost">← 上一个</button>
-        <span id="words-pos" class="words-pos">1 / 1</span>
-        <button id="btn-word-next" class="btn ghost">下一个 →</button>
-        <button id="btn-word-remove" class="btn danger-ghost">🗑 移除收藏</button>
+    <div id="review-panel" class="review-panel hidden">
+      <div class="rv-head"><span id="rv-progress" class="rv-progress">0 / 0</span><button id="rv-exit" class="btn ghost small">结束（Esc）</button></div>
+      <div class="rv-bar"><div id="rv-bar-fill"></div></div>
+      <div id="rv-body" class="rv-body"></div>
+    </div>
+    <div id="words-browse">
+      <div id="words-filter" class="words-filter">
+        <button class="chip-btn active" data-f="all">全部 <em>0</em></button>
+        <button class="chip-btn" data-f="due">待复习 <em>0</em></button>
+        <button class="chip-btn" data-f="new">新词 <em>0</em></button>
+        <button class="chip-btn" data-f="mastered">已掌握 <em>0</em></button>
+        <button class="chip-btn" data-f="wrong">错题 <em>0</em></button>
+      </div>
+      <div id="words-chips" class="words-chips"></div>
+      <div id="words-empty" class="empty hidden">
+        <div class="empty-icon" data-icon="layers"></div>
+        <p class="empty-title">生词本还是空的</p>
+        <p class="sub">阅读时悬停单词，点击「加入生词本」即可；也可以在「离线词典」查词后加入</p>
+        <button class="btn primary" data-nav-go="library">去阅读</button>
+      </div>
+      <div id="words-card-wrap" class="words-card-wrap hidden">
+        <div id="words-card" class="words-card"></div>
+        <div class="words-nav">
+          <button id="btn-word-prev" class="btn ghost">← 上一个</button>
+          <span id="words-pos" class="words-pos">1 / 1</span>
+          <button id="btn-word-next" class="btn ghost">下一个 →</button>
+          <button id="btn-word-remove" class="btn danger-ghost">移出生词本</button>
+        </div>
       </div>
     </div>
   </section>
@@ -259,6 +393,8 @@
   </div>
 </div>
 
+<div id="levels-overlay" class="overlay hidden"><div class="levels-card" id="levels-body"></div></div>
+<div id="onboard-overlay" class="overlay hidden"><div class="onboard-card" id="onboard-body"></div></div>
 <div id="confirm-overlay" class="overlay hidden">
   <div class="confirm-card">
     <h2 id="confirm-title">确认</h2>
@@ -277,11 +413,18 @@
 <script src="js/storage.js"></script>
 <script src="js/translate.js"></script>
 <script src="js/dict.js"></script>
+<script src="js/icons.js"></script>
+<script src="js/learn.js"></script>
+<script src="js/levels.js"></script>
+<script src="js/review.js"></script>
 <script src="js/words.js"></script>
 <script src="js/books.js"></script>
 <script src="js/online.js"></script>
 <script src="js/tts.js"></script>
 <script src="js/reader.js"></script>
+<script src="js/home.js"></script>
+<script src="js/me.js"></script>
+<script src="js/levels-ui.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

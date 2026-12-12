@@ -14,6 +14,8 @@ const App = (() => {
     });
     if (name !== 'reader') Reader.exit();
     if (name === 'library') Books.renderLibrary($('book-search').value);
+    if (name === 'home') Home.render();
+    if (name === 'me') Me.render();
     if (name === 'online') Online.render();
     if (name === 'words') Words.render();
     if (name === 'dict') renderDictStats();
@@ -72,10 +74,13 @@ const App = (() => {
     setImportProgress(0.3);
     try {
       await Books.importFiles(files);
+      showView('library');
+      toast('电子书导入完成', 'success');
+    } catch (e) {
+      toast('电子书导入失败：' + (e.message || '未知错误'), 'error');
     } finally {
       hideImport();
     }
-    showView('library');
   }
 
   /* ---------- 词典 ---------- */
@@ -147,8 +152,79 @@ const App = (() => {
     $('btn-theme').title = '当前：' + m.label + '主题 · 点击切换';
   }
 
+  const BACKUP_STORES = ['books', 'progress', 'words'];
+
+  async function exportBackup() {
+    try {
+      const payload = {};
+      for (const name of BACKUP_STORES) payload[name] = await Store.getAll(name);
+      payload.reviewlog = await Store.getAll('reviewlog');
+      const backup = { format: 'ENLearn-backup', version: 1, exportedAt: new Date().toISOString(), data: payload };
+      const blob = new Blob([JSON.stringify(backup)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'ENLearn-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      localStorage.setItem(Home.LAST_EXPORT_KEY, String(Date.now()));
+      toast('备份已导出（书籍、学习进度、生词与复习记录）', 'success');
+    } catch (e) { toast('备份导出失败：' + (e.message || '存储读取失败'), 'error'); }
+  }
+
+  async function restoreBackup(file) {
+    if (!file) return;
+    try {
+      if (file.size > 500 * 1024 * 1024) throw new Error('备份文件超过 500 MB，暂不支持恢复');
+      const backup = JSON.parse(await file.text());
+      if (!backup || backup.format !== 'ENLearn-backup' || backup.version !== 1 || !backup.data) throw new Error('文件格式或版本不受支持');
+      const data = {};
+      for (const name of BACKUP_STORES) {
+        if (!Array.isArray(backup.data[name])) throw new Error('备份缺少有效的 ' + name + ' 数据');
+        data[name] = backup.data[name];
+      }
+      if (!data.books.every(x => x && typeof x.id === 'string' && Array.isArray(x.chapters)) ||
+          !data.progress.every(x => x && typeof x.key === 'string') ||
+          !data.words.every(x => x && typeof x.word === 'string')) throw new Error('备份中的数据结构无效');
+      if (Array.isArray(backup.data.reviewlog)) data.reviewlog = backup.data.reviewlog;
+      const ok = await confirm('恢复备份？', '将替换当前书籍、学习进度和收藏单词。当前离线词典不会被更改；建议先导出当前数据备份。');
+      if (!ok) return;
+      await Store.replaceStores(data);
+      await Books.renderLibrary();
+      await Words.render();
+      toast('备份恢复完成', 'success');
+    } catch (e) { toast('备份恢复失败：' + (e.message || '文件无法读取'), 'error'); }
+  }
+
+  /* 自动快照：每天最多保存一次，保留最近两份，存于 IndexedDB（与手动备份相同的数据范围） */
+  async function takeSnapshot() {
+    const latest = await Store.get('autobackup', 'latest');
+    if (latest && Date.now() - latest.at < 86400000) return;
+    const data = {};
+    for (const name of BACKUP_STORES) data[name] = await Store.getAll(name);
+    if (!data.books.length) return;
+    if (latest) await Store.put('autobackup', Object.assign({}, latest, { id: 'prev' }));
+    await Store.put('autobackup', { id: 'latest', at: Date.now(), data: data });
+  }
+
+  async function restoreSnapshot() {
+    const snap = await Store.get('autobackup', 'latest');
+    if (!snap) { toast('还没有自动快照', 'error'); return; }
+    const ok = await confirm('从自动快照恢复？', '将替换当前书籍、学习进度、生词与复习记录。快照时间：' + new Date(snap.at).toLocaleString('zh-CN') + '。');
+    if (!ok) return;
+    try {
+      await Store.replaceStores(snap.data);
+      await Books.renderLibrary();
+      await Words.render();
+      toast('已从自动快照恢复', 'success');
+    } catch (e) { toast('恢复失败：' + (e.message || '未知错误'), 'error'); }
+  }
+
   async function init() {
     Reader.init();
+    Review.init();
+    Home.init();
+    Me.init();
+    Icons.hydrate();
 
     // 主题切换：深色 → 浅色 → 护眼
     applyTheme(THEMES.includes(document.documentElement.dataset.theme) ? document.documentElement.dataset.theme : 'dark');
@@ -174,7 +250,12 @@ const App = (() => {
       if (!(e.target.closest && e.target.closest('.pop-wrap'))) $('display-pop').classList.add('hidden');
     });
 
-    $('brand-home').addEventListener('click', () => showView('library'));
+    $('brand-home').addEventListener('click', () => showView('home'));
+    document.querySelectorAll('#lib-filters [data-lf]').forEach(b => b.addEventListener('click', () => Books.setLibFilter(b.dataset.lf)));
+    document.addEventListener('click', e => {
+      const g = e.target.closest('[data-nav-go]');
+      if (g) showView(g.dataset.navGo);
+    });
     document.querySelectorAll('.nav-btn').forEach(b =>
       b.addEventListener('click', () => {
         if (b.id === 'btn-nav-online') return; // 在线书库有独立的下拉菜单逻辑
@@ -202,6 +283,9 @@ const App = (() => {
     Online.init();
 
     $('btn-import-book').addEventListener('click', () => $('file-book').click());
+    $('btn-export-backup').addEventListener('click', exportBackup);
+    $('btn-restore-backup').addEventListener('click', () => $('file-backup').click());
+    $('file-backup').addEventListener('change', e => { restoreBackup(e.target.files[0]); e.target.value = ''; });
     $('file-book').addEventListener('change', e => {
       handleBookFiles(e.target.files);
       e.target.value = '';
@@ -254,10 +338,12 @@ const App = (() => {
     try {
       await Store.open();
       await Dict.seedBuiltin();
-      await Dict.loadMdxStyle();
       await Books.seedSample();
       await updateDictBadge();
+      await takeSnapshot();
       await Books.renderLibrary();
+      showView('home');
+      Home.maybeOnboard();
     } catch (e) {
       toast('初始化存储失败：' + e.message + '。请勿使用隐私模式打开。', 'error');
     }
@@ -265,5 +351,5 @@ const App = (() => {
 
   document.addEventListener('DOMContentLoaded', init);
 
-  return { showView, toast, confirm, showImport, setImportProgress, hideImport };
+  return { showView, toast, confirm, showImport, setImportProgress, hideImport, restoreSnapshot };
 })();

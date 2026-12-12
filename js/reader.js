@@ -1,7 +1,9 @@
 /* 学习/背诵/听写引擎：逐词打字（手动空格）、颜色反馈、错误提示、自动滚动、悬停查词、双语对照、选句翻译、整篇朗读 */
 const Reader = (() => {
 
-  let book = null, chapter = null, mode = 'learn';
+  let book = null, chapter = null, mode = 'read';
+  let transHintShown = false;
+  let wordStatus = new Map(), loopOne = false, blind = false, graded = new Set(), fallbackNotified = false, readSaveAt = 0, openedAt = 0;
   let steps = [], si = 0, ci = 0;
   let totalWords = 0, wordsDone = 0;
   let errors = 0, correct = 0, hintsUsed = 0;
@@ -62,19 +64,21 @@ const Reader = (() => {
 
   function appendWord(pEl, word) {
     const el = document.createElement('span');
-    el.className = 'word' + (mode !== 'learn' ? ' recite' : '');
+    el.className = 'word' + (hides() ? ' recite' : '');
+    const stt = wordStatus.get(word.toLowerCase());
+    if (stt && !hides()) el.classList.add('st-' + stt);
     const chEls = [];
     for (const c of word) {
       const s = document.createElement('span');
       s.className = 'ch';
-      s.textContent = mode !== 'learn' ? '_' : c;
+      s.textContent = hides() ? '_' : c;
       el.appendChild(s);
       chEls.push(s);
     }
     el.dataset.i = steps.length;
     el.dataset.w = word;
     pEl.appendChild(el);
-    steps.push({ type: 'word', word, chars: [...word], el, chEls, done: false, errors: 0, hinted: false });
+    steps.push({ type: 'word', word, chars: [...word], el, chEls, done: false, errors: 0, hinted: false, skipped: false });
     totalWords++;
   }
 
@@ -87,6 +91,7 @@ const Reader = (() => {
   }
 
   function enterCurrent() {
+    if (mode === 'read') return;
     const st = steps[si];
     if (!st) return;
     if (st.type === 'word') {
@@ -116,6 +121,7 @@ const Reader = (() => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
     const tag = (e.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea') return;
+    if (mode === 'read') return;
     $('sel-trans-btn').classList.add('hidden');
 
     if (e.key === 'Backspace') {
@@ -130,7 +136,8 @@ const Reader = (() => {
       }
       return;
     }
-    if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); return; }
+    if (e.key === 'Tab') { e.preventDefault(); skipCurrent(); return; }
+    if (e.key === 'Enter') { e.preventDefault(); return; }
     if (e.key.length !== 1) return;
     e.preventDefault();
 
@@ -156,6 +163,7 @@ const Reader = (() => {
     const expected = st.chars[ci];
     if (normChar(e.key) === normChar(expected)) {
       correct++;
+      tick(true);
       st.chEls[ci].classList.add('ok');
       st.chEls[ci].classList.remove('cursor');
       ci++;
@@ -164,6 +172,7 @@ const Reader = (() => {
     } else {
       errors++;
       st.errors++;
+      tick(false);
       flashError(st, expected);
     }
     updateStats();
@@ -177,10 +186,6 @@ const Reader = (() => {
     void st.el.offsetWidth;
     st.el.classList.add('shake');
 
-    const flash = $('error-flash');
-    flash.classList.add('on');
-    clearTimeout(flashTimer);
-    flashTimer = setTimeout(() => flash.classList.remove('on'), 130);
 
     const hint = $('key-hint');
     const r = target.getBoundingClientRect();
@@ -197,9 +202,10 @@ const Reader = (() => {
     if (st.type === 'word') {
       st.done = true;
       st.el.classList.remove('current', 'shake');
-      st.el.classList.add('done', (st.errors > 0 || st.hinted) ? 'imperfect' : 'perfect');
-      if (mode !== 'learn') st.chEls.forEach((s, i) => { s.textContent = st.chars[i]; });
+      st.el.classList.add('done', st.skipped ? 'skipped' : (st.errors > 0 || st.hinted) ? 'imperfect' : 'perfect');
+      if (hides()) st.chEls.forEach((s, i) => { s.textContent = st.chars[i]; });
       wordsDone++;
+      gradeWord(st);
       if (wordsDone % 25 === 0) saveProgress(false);
     } else {
       st.done = true;
@@ -214,7 +220,7 @@ const Reader = (() => {
   }
 
   function showHint() {
-    if (!active || finished || mode === 'learn') return;
+    if (!active || finished || !hides()) return;
     const st = steps[si];
     if (!st || st.type !== 'word' || st.hinted) return;
     st.hinted = true;
@@ -421,7 +427,10 @@ const Reader = (() => {
     const res = await TTS.audio(text);
     if (token !== playToken) return;
     if (res) await playAudioUrl(res, token, p, wOff, wc);
-    else await speakSystem(text, p, wOff);
+    else {
+      if (!fallbackNotified) { fallbackNotified = true; App.toast('高清语音不可用（需联网），已切换为系统语音'); }
+      await speakSystem(text, p, wOff);
+    }
   }
 
   /* 长段落按句子边界切成 ≤limit 字符的块，每块整段合成，保证语调连贯 */
@@ -477,7 +486,12 @@ const Reader = (() => {
       for (const c of chunks) {
         if (token !== playToken) { p.classList.remove('playing'); return; }
         const wc = countWords(c);
-        await speakChunk(c, token, p, wOff, wc);
+        let guard = 0;
+        do {
+          const t0 = Date.now();
+          await speakChunk(c, token, p, wOff, wc);
+          if (Date.now() - t0 < 200) break;
+        } while (loopOne && token === playToken && ++guard < 50);
         wOff += wc;
       }
       p.classList.remove('playing');
@@ -552,14 +566,16 @@ const Reader = (() => {
     if (cursorEl) cursorEl.classList.remove('cursor');
     saveProgress(true);
     updateStats();
+    Learn.markActive(Date.now()).catch(() => {});
+    Learn.track('chapter_done', { mode: mode });
     const min = elapsedSec() / 60;
     const acc = correct + errors > 0 ? (correct / (correct + errors) * 100).toFixed(1) : '100';
-    $('finish-title').textContent = mode === 'recite' ? '🎉 背诵完成！' : mode === 'dictate' ? '🎉 听写完成！' : '🎉 本章学习完成！';
+    $('finish-title').textContent = mode === 'recite' ? '🎉 背诵完成！' : mode === 'dictate' ? '🎉 听写完成！' : mode === 'read' ? '🎉 本章读完！' : '🎉 本章学习完成！';
     $('finish-stats').innerHTML = `
       <div class="fs"><b>${fmtTime(elapsedSec())}</b><label>用时</label></div>
       <div class="fs"><b>${min > 0 ? Math.round(correct / 5 / min) : 0}</b><label>词/分</label></div>
       <div class="fs"><b>${acc}%</b><label>正确率</label></div>
-      <div class="fs"><b>${errors}${mode !== 'learn' ? ' / ' + hintsUsed : ''}</b><label>错误${mode !== 'learn' ? ' / 提示' : ''}</label></div>`;
+      ${mode === 'read' ? '' : '<div class="fs"><b>' + errors + (hides() ? ' / ' + hintsUsed : '') + '</b><label>错误' + (hides() ? ' / 提示' : '') + '</label></div>'}`;
     const idx = book.chapters.findIndex(c => c.id === chapter.id);
     const next = idx >= 0 && idx < book.chapters.length - 1 ? book.chapters[idx + 1] : null;
     $('finish-next').textContent = next ? '下一章：' + next.title : '已是本书最后一章';
@@ -590,8 +606,9 @@ const Reader = (() => {
           if (token === bilingualToken) el.textContent = t;
         } catch (e) {
           if (token === bilingualToken) {
-            el.textContent = '（翻译暂不可用：首次需联网，成功后自动缓存供离线使用）';
+            el.textContent = '（翻译暂不可用）';
             el.classList.add('fail');
+            if (!transHintShown) { transHintShown = true; App.toast(Translate.failureHint(), 'error'); }
           }
         }
       }));
@@ -600,6 +617,7 @@ const Reader = (() => {
 
   function toggleBilingual() {
     bilingual = !bilingual;
+    if (bilingual) transHintShown = false;
     $('btn-bilingual').classList.toggle('active', bilingual);
     localStorage.setItem('enlearn-bilingual', bilingual ? '1' : '0');
     applyBilingual();
@@ -638,13 +656,102 @@ const Reader = (() => {
     try {
       $('trans-zh').textContent = await Translate.zh(text);
     } catch (e) {
-      $('trans-zh').textContent = '翻译失败：' + e.message + '。查词可离线使用，整句翻译首次需联网。';
+      $('trans-zh').textContent = '翻译失败：' + (e.message || '未知错误') + '。' + Translate.failureHint();
     }
+  }
+
+  /* ---------- 模式与评分辅助 ---------- */
+  function hides() { return mode === 'recite' || mode === 'dictate'; }
+
+  let audioCtx = null;
+  /* 打字音效（设置中开启）：正确 高音 / 错误 低音 */
+  function tick(ok) {
+    if (!Learn.settings().typeSound) return;
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'sine';
+      o.frequency.value = ok ? 880 : 220;
+      g.gain.setValueAtTime(0.05, audioCtx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.09);
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(); o.stop(audioCtx.currentTime + 0.1);
+    } catch (e) { /* 无音频环境则忽略 */ }
+  }
+
+  /* 背诵 / 听写中，已收藏的生词按整词结果回写 SRS（同一章节内每词只计一次） */
+  function gradeWord(st) {
+    if (!hides()) return;
+    const key = st.word.toLowerCase();
+    if (!wordStatus.has(key) || graded.has(key)) return;
+    graded.add(key);
+    Learn.recordAttempt(key, { errors: st.errors, hinted: st.hinted, skipped: st.skipped }, mode).catch(() => {});
+  }
+
+  /* Tab 跳过当前词：计为未掌握，背诵/听写中会揭示原词 */
+  function skipCurrent() {
+    if (!active || finished || mode === 'read') return;
+    const st = steps[si];
+    if (!st || st.type !== 'word' || st.done) return;
+    st.skipped = true;
+    App.toast('已跳过「' + st.word + '」，计为未掌握');
+    completeStep();
+  }
+
+  /* 悬停卡「加入生词」时保存所在句子，作为后续复习的语境 */
+  function sentenceAround(wordEl) {
+    const p = wordEl.closest('.para');
+    const src = p ? (p.dataset.src || p.textContent) : '';
+    const sents = src.match(/[^.!?]+[.!?]*/g) || [src];
+    const w = (wordEl.dataset.w || '').toLowerCase();
+    const re = new RegExp('\\b' + w.replace(/[.*+?^$\{\}()|[\]\\]/g, '\\$&') + '\\b', 'i');
+    const hit = sents.find(s => re.test(s)) || src;
+    return hit.replace(/\s+/g, ' ').trim().slice(0, 400);
+  }
+
+  /* 阅读模式：按滚动位置计算进度；滚动到底部（≥97%）视为读完 */
+  function readScrollUpdate(fromScroll) {
+    if (mode !== 'read' || !active || !chapter) return;
+    const sc = $('reader-scroll');
+    const max = sc.scrollHeight - sc.clientHeight;
+    const pct = max <= 0 ? 0 : Math.min(100, sc.scrollTop / max * 100);
+    wordsDone = Math.round(totalWords * pct / 100);
+    updateStats();
+    const now = Date.now();
+    if (now - readSaveAt > 2000) { readSaveAt = now; saveProgress(false); }
+    // 打开章节时浏览器可能恢复上次的滚动位置，1.5 秒内的滚动事件不计为读完
+    if (fromScroll && pct >= 97 && !finished && Date.now() - openedAt > 1500) finish();
+  }
+
+  async function restoreReadPos() {
+    if (mode !== 'read' || !book || !chapter) return;
+    const p = await Store.get('progress', progressKey()).catch(() => null);
+    requestAnimationFrame(() => {
+      if (mode !== 'read') return;
+      const sc = $('reader-scroll');
+      if (p && !p.finished && p.pct) sc.scrollTop = (p.pct / 100) * Math.max(0, sc.scrollHeight - sc.clientHeight);
+      readScrollUpdate(false);
+    });
+  }
+
+  function toggleLoop() {
+    loopOne = !loopOne;
+    $('btn-loop').classList.toggle('active', loopOne);
+    App.toast(loopOne ? '已开启本段循环朗读' : '已关闭本段循环朗读');
+  }
+
+  /* 盲听：隐藏正文，悬停某段才显示，用于纯听力练习 */
+  function toggleBlind() {
+    blind = !blind;
+    $('reader-text').classList.toggle('blind', blind);
+    $('btn-blind').classList.toggle('active', blind);
+    localStorage.setItem('enlearn-blind', blind ? '1' : '0');
   }
 
   /* ---------- 打开 / 重置 / 退出 ---------- */
   function resetState() {
     si = 0; ci = 0; errors = 0; correct = 0; hintsUsed = 0;
+    graded = new Set();
     finished = false; startTime = null;
     clearInterval(timerId); timerId = null;
     cursorEl = null;
@@ -660,31 +767,40 @@ const Reader = (() => {
     updateStats();
   }
 
-  function open(b, ch, m) {
+  async function open(b, ch, m) {
     if (active) exit();
-    book = b; chapter = ch; mode = m || 'learn';
+    book = b; chapter = ch; mode = m || 'read';
     ignoreCase = $('opt-case').checked;
     $('reader-title').textContent = b.title + ' · ' + ch.title;
+    wordStatus = await Learn.statusMap().catch(() => new Map());
+    openedAt = Date.now();
     syncModeUI();
     resetState();
     active = true;
     document.addEventListener('keydown', onKey);
     App.showView('reader');
+    restoreReadPos();
   }
 
   function restart() { resetState(); }
 
   function syncModeUI() {
+    $('mode-read').classList.toggle('active', mode === 'read');
     $('mode-learn').classList.toggle('active', mode === 'learn');
     $('mode-recite').classList.toggle('active', mode === 'recite');
     $('mode-dictate').classList.toggle('active', mode === 'dictate');
-    $('btn-hint').classList.toggle('hidden', mode === 'learn');
+    $('btn-hint').classList.toggle('hidden', !hides());
     $('btn-replay').classList.toggle('hidden', mode !== 'dictate');
-    $('start-hint').textContent = mode === 'recite'
-      ? '背诵模式：单词已隐藏为 _ · 凭记忆输入，单词间手动按空格 · 打错会提示正确字母'
-      : mode === 'dictate'
-        ? '听写模式：自动播放当前单词发音 · 凭听力输入 · 🔊 重听可重复播放 · 单词间手动按空格'
-        : '直接开始打字 · 单词之间手动按空格 · 打错标红提示 · 悬停查词，选中句子可翻译';
+    $('btn-skip').classList.toggle('hidden', mode === 'read');
+    $('btn-read-done').classList.toggle('hidden', mode !== 'read');
+    $('reader-status').classList.toggle('read-mode', mode === 'read');
+    $('start-hint').textContent = mode === 'read'
+      ? '阅读模式：悬停或点击单词即可查词，可加入生词本 · 滚动到底部即读完本章'
+      : mode === 'recite'
+        ? '背诵模式：单词已隐藏为 _ · 凭记忆输入，单词间手动按空格 · Tab 跳过'
+        : mode === 'dictate'
+          ? '听写模式：自动播放当前单词发音 · 凭听力输入 · 🔊 重听可重复播放 · Tab 跳过'
+          : '打字精读：单词之间手动按空格 · 打错会提示正确字母 · Tab 跳过当前词';
   }
 
   function setMode(m) {
@@ -693,6 +809,7 @@ const Reader = (() => {
     mode = m;
     syncModeUI();
     resetState();
+    restoreReadPos();
   }
 
   function exit() {
@@ -724,7 +841,7 @@ const Reader = (() => {
   async function showTooltip(wordEl) {
     const word = wordEl.dataset.w;
     const st = steps[+wordEl.dataset.i];
-    if (mode !== 'learn' && st && !st.done) return;
+    if (hides() && st && !st.done) return;
     const tip = $('tooltip');
     tooltipWord = word;
     tip.innerHTML = '<div class="tt-loading">查询中…</div>';
@@ -733,7 +850,8 @@ const Reader = (() => {
     const entry = await Dict.lookup(word);
     if (tooltipWord !== word) return;
     tooltipEntry = entry;
-    tip.innerHTML = Dict.renderEntry(entry, word);
+    tip.innerHTML = Dict.renderEntry(entry, word, { compact: true });
+    tip.querySelectorAll('[data-collect]').forEach(b => { b.dataset.ctx = sentenceAround(wordEl); b.dataset.book = book ? book.title : ''; });
     Words.syncCollectButtons();
     positionTooltip(wordEl);
   }
@@ -777,7 +895,7 @@ const Reader = (() => {
       const w = e.target.closest('.word');
       if (!w) return;
       const st = steps[+w.dataset.i];
-      if (mode !== 'learn' && st && !st.done) return;
+      if (hides() && st && !st.done) return;
       Dict.play(w.dataset.w, 2);
     });
   }
@@ -792,6 +910,11 @@ const Reader = (() => {
     $('mode-learn').addEventListener('click', () => setMode('learn'));
     $('mode-recite').addEventListener('click', () => setMode('recite'));
     $('mode-dictate').addEventListener('click', () => setMode('dictate'));
+    $('mode-read').addEventListener('click', () => setMode('read'));
+    $('btn-skip').addEventListener('click', skipCurrent);
+    $('btn-loop').addEventListener('click', toggleLoop);
+    $('btn-blind').addEventListener('click', toggleBlind);
+    $('btn-read-done').addEventListener('click', () => { if (mode === 'read' && !finished) finish(); });
     $('btn-play').addEventListener('click', togglePlayback);
     $('btn-speed').addEventListener('click', cycleSpeed);
     $('btn-replay').addEventListener('click', replayWord);
@@ -808,6 +931,9 @@ const Reader = (() => {
     const savedCase = localStorage.getItem('enlearn-ignore-case');
     if (savedCase === '0') { $('opt-case').checked = false; ignoreCase = false; }
     bilingual = localStorage.getItem('enlearn-bilingual') === '1';
+    blind = localStorage.getItem('enlearn-blind') === '1';
+    $('reader-text').classList.toggle('blind', blind);
+    $('btn-blind').classList.toggle('active', blind);
     $('btn-bilingual').classList.toggle('active', bilingual);
     $('btn-back-chapters').addEventListener('click', () => {
       exit();
@@ -835,6 +961,7 @@ const Reader = (() => {
     window.addEventListener('resize', hideTooltip);
     $('reader-scroll').addEventListener('scroll', () => {
       hideTooltip();
+      readScrollUpdate(true);
       $('sel-trans-btn').classList.add('hidden');
     }, { passive: true });
   }

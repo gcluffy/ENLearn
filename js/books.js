@@ -202,6 +202,7 @@ const Books = (() => {
           }))
         };
         await Store.put('books', book);
+        try { await Levels.assign(book); } catch (e) { /* 分级失败不影响导入 */ }
         results.push(book);
         App.toast('已导入《' + book.title + '》，共 ' + book.chapters.length + ' 章', 'success');
       } catch (e) {
@@ -239,38 +240,83 @@ const Books = (() => {
     return COVERS[h % COVERS.length];
   }
 
+  /* 书架筛选：全部 / 分级 / 未读 / 已读完 */
+  let libFilter = 'all';
+  function setLibFilter(f) {
+    libFilter = f;
+    document.querySelectorAll('#lib-filters [data-lf]').forEach(b => b.classList.toggle('active', b.dataset.lf === f));
+    renderLibrary(document.getElementById('book-search').value);
+  }
+
+  /* 单本书的阅读统计：已读章节、完成率、剩余约需分钟（按 150 词/分估算） */
+  function bookStats(book, progress) {
+    const ps = progress.filter(p => p.bookId === book.id);
+    const doneSet = new Set(ps.filter(p => p.finished).map(p => p.chapterId));
+    const best = {};
+    for (const p of ps) best[p.chapterId] = Math.max(best[p.chapterId] || 0, p.finished ? 100 : (p.pct || 0));
+    let remain = 0;
+    for (const ch of book.chapters) {
+      const cp = doneSet.has(ch.id) ? 100 : (best[ch.id] || 0);
+      remain += (ch.words || 0) * (1 - cp / 100);
+    }
+    const done = doneSet.size;
+    return {
+      done: done,
+      pct: book.chapters.length ? Math.round(done / book.chapters.length * 100) : 0,
+      minutes: done === book.chapters.length ? 0 : Math.max(1, Math.round(remain / 150)),
+      started: ps.some(p => p.pct > 0 || p.finished)
+    };
+  }
+
+  function passFilter(book, lv, st) {
+    if (libFilter === 'all') return true;
+    if (libFilter === 'unread') return !st.started;
+    if (libFilter === 'done') return st.done === book.chapters.length;
+    return !!lv && lv.tier === libFilter;
+  }
+
   async function renderLibrary(filter) {
     const kw = (filter || '').toLowerCase();
     const all = (await Store.getAll('books')).sort((a, b) => b.addedAt - a.addedAt);
-    const books = kw ? all.filter(b => (b.title + ' ' + (b.author || '')).toLowerCase().includes(kw)) : all;
     const progress = await Store.getAll('progress');
+    const levels = {};
+    for (const b of all) levels[b.id] = await Levels.getBookLevel(b.id);
+    const byKw = kw ? all.filter(b => (b.title + ' ' + (b.author || '')).toLowerCase().includes(kw)) : all;
+    const books = byKw.filter(b => passFilter(b, levels[b.id], bookStats(b, progress)));
     const grid = document.getElementById('book-grid');
     const empty = document.getElementById('library-empty');
     grid.innerHTML = '';
     grid.classList.toggle('managing', manageMode);
-    empty.classList.toggle('hidden', books.length > 0);
+    empty.classList.toggle('hidden', all.length > 0);
+    const noMatch = all.length > 0 && books.length === 0;
+    document.getElementById('library-nomatch').classList.toggle('hidden', !noMatch);
     for (const book of books) {
-      const done = new Set(progress.filter(p => p.bookId === book.id && p.finished).map(p => p.chapterId)).size;
-      const pct = book.chapters.length ? Math.round(done / book.chapters.length * 100) : 0;
+      const st = bookStats(book, progress);
+      const lv = levels[book.id] && levels[book.id].tier ? Levels.tierInfo(levels[book.id].tier) : null;
       const card = document.createElement('div');
       card.className = 'book-card';
       card.dataset.id = book.id;
       if (manageMode && selected.has(book.id)) card.classList.add('selected');
-      card.innerHTML = `
-        <div class="book-cover" style="background:${coverOf(book.title)}">
-          <div class="cover-spine"></div>
-          <div class="cover-title">${Dict.esc(book.title)}</div>
-          <div class="cover-author">${Dict.esc(book.author || '未知作者')}</div>
-          <div class="card-check">✓</div>
-          <button class="card-del" title="删除此书">🗑</button>
-        </div>
-        <div class="book-info">
-          <div class="book-meta">
-            <span class="chip">${book.format === 'epub' ? 'EPUB' : 'TXT'}</span>
-            <span>${book.chapters.length} 章 · ${pct}% 完成</span>
-          </div>
-          <div class="book-progress"><div style="width:${pct}%"></div></div>
-        </div>`;
+      const stateTxt = st.done === book.chapters.length ? '已读完' : (st.started ? '已读 ' + st.done + ' / ' + book.chapters.length + ' 章' : '未开始');
+      const remainTxt = st.minutes ? '约 ' + st.minutes + ' 分钟读完剩余内容' : '全部章节已完成';
+      card.innerHTML = '<div class="book-cover" style="background:' + coverOf(book.title) + '">' +
+          '<div class="cover-spine"></div>' +
+          '<div class="cover-title">' + Dict.esc(book.title) + '</div>' +
+          '<div class="cover-author">' + Dict.esc(book.author || '未知作者') + '</div>' +
+          '<div class="card-check">✓</div>' +
+          '<button class="card-del" title="删除此书" data-icon="trash"></button>' +
+        '</div>' +
+        '<div class="book-info">' +
+          '<div class="book-meta">' +
+            '<span class="chip">' + (book.format === 'epub' ? 'EPUB' : 'TXT') + '</span>' +
+            (lv ? '<span class="lvl lvl-' + lv.code + '" title="' + Dict.esc(lv.tip) + '（估算）">' + lv.label + '</span>' : '<span class="lvl lvl-none" title="需要 ECDICT 词典后估算难度">难度未知</span>') +
+            '<span class="sub">' + book.chapters.length + ' 章</span>' +
+          '</div>' +
+          '<div class="book-row">' +
+            '<span class="ring" style="--p:' + st.pct + '"><i>' + st.pct + '%</i></span>' +
+            '<div class="book-txt"><div>' + stateTxt + '</div><div class="sub">' + remainTxt + '</div></div>' +
+          '</div>' +
+        '</div>';
       card.querySelector('.card-del').addEventListener('click', e => { e.stopPropagation(); deleteBooks([book.id]); });
       card.addEventListener('click', () => {
         if (manageMode) toggleSelect(book.id, card);
@@ -278,23 +324,42 @@ const Books = (() => {
       });
       grid.appendChild(card);
     }
+    Icons.hydrate(grid);
     if (kw) document.getElementById('continue-card').classList.add('hidden');
-    else await renderContinue(progress);
+    else await renderContinue();
+    // 补算缺失的书籍分级（完成后仅重绘一次）
+    Levels.backfill(() => renderLibrary(document.getElementById('book-search').value));
   }
 
-  /* 继续学习卡片：最近一次未完成的学习 */
-  async function renderContinue(progress) {
-    const card = document.getElementById('continue-card');
+  /* 最近一次未完成的学习（阅读 / 精读 / 背诵 / 听写） */
+  async function getContinue() {
+    const progress = await Store.getAll('progress');
     const last = progress.filter(p => !p.finished && p.pct > 0).sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    if (!last) { card.classList.add('hidden'); return; }
+    if (!last) return null;
     const book = await Store.get('books', last.bookId);
     const ch = book && book.chapters.find(c => c.id === last.chapterId);
-    if (!book || !ch) { card.classList.add('hidden'); return; }
-    document.getElementById('cc-title').textContent = book.title + ' · ' + ch.title;
+    if (!book || !ch) return null;
+    return { book: book, ch: ch, mode: last.mode, pct: last.pct || 0, wordsDone: last.wordsDone || 0, totalWords: last.totalWords || 0 };
+  }
+
+  function modeLabel(mode) {
+    return mode === 'read' ? '阅读' : mode === 'recite' ? '背诵' : mode === 'dictate' ? '听写' : '打字精读';
+  }
+
+  async function resumeContinue() {
+    const c = await getContinue();
+    if (c) Reader.open(c.book, c.ch, c.mode);
+  }
+
+  async function renderContinue() {
+    const card = document.getElementById('continue-card');
+    const c = await getContinue();
+    if (!c) { card.classList.add('hidden'); return; }
+    document.getElementById('cc-title').textContent = c.book.title + ' · ' + c.ch.title;
     document.getElementById('cc-sub').textContent =
-      (last.mode === 'recite' ? '背诵' : last.mode === 'dictate' ? '听写' : '学习') + '到 ' + Math.round(last.pct) + '% · ' + (last.wordsDone || 0) + '/' + (last.totalWords || 0) + ' 词';
+      modeLabel(c.mode) + '到 ' + Math.round(c.pct) + '% · ' + c.wordsDone + '/' + c.totalWords + ' 词';
     card.classList.remove('hidden');
-    document.getElementById('cc-go').onclick = () => Reader.open(book, ch, last.mode);
+    document.getElementById('cc-go').onclick = () => Reader.open(c.book, c.ch, c.mode);
   }
 
   /* ---------- 书架管理（多选批量删除 / 单本快捷删除） ---------- */
@@ -340,7 +405,10 @@ const Books = (() => {
     const idSet = new Set(ids);
     const progress = await Store.getAll('progress');
     for (const p of progress.filter(p => idSet.has(p.bookId))) await Store.del('progress', p.key);
-    for (const id of ids) await Store.del('books', id);
+    for (const id of ids) {
+      await Store.del('books', id);
+      await Store.del('meta', 'level:' + id);
+    }
   }
 
   async function deleteBooks(ids) {
@@ -370,34 +438,35 @@ const Books = (() => {
     currentBook = book;
     document.getElementById('chapters-title').textContent = book.title;
     const totalWords = book.chapters.reduce((s, c) => s + (c.words || 0), 0);
+    const lv = await Levels.getBookLevel(book.id);
+    const info = lv && lv.tier ? Levels.tierInfo(lv.tier) : null;
     document.getElementById('chapters-meta').textContent =
-      (book.author ? book.author + ' · ' : '') + book.chapters.length + ' 章 · 约 ' + totalWords.toLocaleString() + ' 词';
+      (book.author ? book.author + ' · ' : '') + book.chapters.length + ' 章 · 约 ' + totalWords.toLocaleString() + ' 词' +
+      (info ? ' · 难度：' + info.label + '（估算）' : '');
     const progress = await Store.getAll('progress');
     const list = document.getElementById('chapter-list');
     list.innerHTML = '';
     book.chapters.forEach((ch, i) => {
       const ps = progress.filter(p => p.bookId === book.id && p.chapterId === ch.id);
       const best = ps.slice().sort((a, b) => (b.pct || 0) - (a.pct || 0))[0];
-      const learnDone = ps.some(p => p.mode === 'learn' && p.finished);
-      const reciteDone = ps.some(p => p.mode === 'recite' && p.finished);
-      const dictateDone = ps.some(p => p.mode === 'dictate' && p.finished);
-      const finished = learnDone || reciteDone || dictateDone;
+      const has = m => ps.some(p => p.mode === m && p.finished);
+      const finished = has('read') || has('learn') || has('recite') || has('dictate');
       let badges = '';
-      if (learnDone) badges += '<span class="badge">已学</span>';
-      if (reciteDone) badges += '<span class="badge">已背</span>';
-      if (dictateDone) badges += '<span class="badge">已听</span>';
-      if (!finished && best && best.pct > 0) badges += '<span class="badge part">学到 ' + Math.round(best.pct) + '%</span>';
+      if (has('read')) badges += '<span class="badge">已读</span>';
+      if (has('learn')) badges += '<span class="badge">已精读</span>';
+      if (has('recite')) badges += '<span class="badge">已背</span>';
+      if (has('dictate')) badges += '<span class="badge">已听</span>';
+      if (!finished && best && best.pct > 0) badges += '<span class="badge part">读到 ' + Math.round(best.pct) + '%</span>';
       const item = document.createElement('div');
       item.className = 'chapter-item' + (finished ? ' done' : '');
-      item.innerHTML = `
-        <div class="chapter-num">${finished ? '✓' : i + 1}</div>
-        <div class="chapter-main">
-          <div class="chapter-name">${Dict.esc(ch.title)}</div>
-          <div class="chapter-track"><div style="width:${best ? Math.round(best.pct || 0) : 0}%"></div></div>
-        </div>
-        <div class="chapter-sub">${(ch.words || 0).toLocaleString()} 词</div>
-        <div class="chapter-badges">${badges}</div>`;
-      item.addEventListener('click', () => Reader.open(book, ch, 'learn'));
+      item.innerHTML = '<div class="chapter-num">' + (finished ? '✓' : i + 1) + '</div>' +
+        '<div class="chapter-main">' +
+          '<div class="chapter-name">' + Dict.esc(ch.title) + '</div>' +
+          '<div class="chapter-track"><div style="width:' + (best ? Math.round(best.pct || 0) : 0) + '%"></div></div>' +
+        '</div>' +
+        '<div class="chapter-sub">' + (ch.words || 0).toLocaleString() + ' 词</div>' +
+        '<div class="chapter-badges">' + badges + '</div>';
+      item.addEventListener('click', () => Reader.open(book, ch, 'read'));
       list.appendChild(item);
     });
     App.showView('chapters');
@@ -419,5 +488,6 @@ const Books = (() => {
   return {
     importFiles, seedSample, renderLibrary, openBook, deleteCurrentBook, getCurrentBook, countWords,
     isManaging, setManageMode, selectAll, deleteSelected, deleteBooks,
+    setLibFilter, getContinue, resumeContinue, modeLabel, bookStats,
   };
 })();
